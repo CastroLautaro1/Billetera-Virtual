@@ -56,8 +56,14 @@ public class TransactionService implements TransactionServicePort {
     @Transactional
     @Override
     public void createDeposit(Long accountId, BigDecimal amount, BigDecimal resultingBalance, String idempotenceKey) {
-        Transaction tx = new Transaction();
 
+        Optional<Transaction> existingTransaction = transactionRepository.findByIdempotencyKey(idempotenceKey);
+        if (existingTransaction.isPresent()) {
+            // La transacción ya fue procesada previamente. Abortamos el guardado.
+            return;
+        }
+
+        Transaction tx = new Transaction();
         tx.setTransactionType(Transaction.TransactionType.DEPOSIT);
         tx.setCounterpartyAccountId(accountId);
         tx.setAmount(amount);
