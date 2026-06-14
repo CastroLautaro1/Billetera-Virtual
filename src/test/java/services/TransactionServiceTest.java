@@ -6,9 +6,10 @@ import com.billetera_virtual.transaction.application.TransactionService;
 import com.billetera_virtual.transaction.domain.Transaction;
 import com.billetera_virtual.transaction.domain.port.TransactionRepositoryPort;
 import com.billetera_virtual.transaction.domain.port.external.AccountExternalPort;
-import com.billetera_virtual.transaction.infra.web.dto.TransactionDTO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -32,6 +33,9 @@ public class TransactionServiceTest {
 
     @InjectMocks
     private TransactionService transactionService;
+
+    @Captor
+    private ArgumentCaptor<Transaction> transactionCaptor;
 
     // TESTS PARA EL METODO makeTransaction
 
@@ -161,5 +165,61 @@ public class TransactionServiceTest {
         verify(transactionRepository, never()).save(any(Transaction.class));
     }
 
+    // TESTS PARA EL METODO createDeposit
+
+    // --- HAPPY PATH ---
+    @Test
+    void createDeposit_ShouldSaveTransactionWithCorrectData_WhenInvoked() {
+        // Arrange
+        Long accountId = 10L;
+        BigDecimal amount = new BigDecimal("5000.00");
+        BigDecimal resultingBalance = new BigDecimal("15000.00");
+        String idempotenceKey = "deposito-mp-123";
+
+        // Act
+        transactionService.createDeposit(accountId, amount, resultingBalance, idempotenceKey);
+
+        // Assert
+        // 1. Verificamos que el save se llamó 1 sola vez y CAPTURAMOS el objeto que se le pasó
+        verify(transactionRepository, times(1)).save(transactionCaptor.capture());
+
+        // 2. Extraemos el objeto capturado
+        Transaction savedTransaction = transactionCaptor.getValue();
+
+        // 3. Validamos que el mapeo interno fue perfecto
+        assertNotNull(savedTransaction, "La transacción a guardar no debe ser null");
+        assertEquals(Transaction.TransactionType.DEPOSIT, savedTransaction.getTransactionType());
+        assertEquals(accountId, savedTransaction.getCounterpartyAccountId());
+        assertEquals(amount, savedTransaction.getAmount());
+        assertEquals(resultingBalance, savedTransaction.getResultingBalance());
+        assertEquals("Deposito desde Mercado Pago", savedTransaction.getDetails());
+        assertEquals(idempotenceKey, savedTransaction.getIdempotencyKey());
+        assertNotNull(savedTransaction.getTimestamp(), "El sistema debió generar un timestamp");
+    }
+
+    // --- EDGE CASE 1 : Clave de idempotencia repetida ---
+    @Test
+    void createDeposit_ShouldNotSaveTransaction_WhenIdempotencyKeyAlreadyExists() {
+        // Arrange
+        Long accountId = 10L;
+        BigDecimal amount = new BigDecimal("5000.00");
+        BigDecimal resultingBalance = new BigDecimal("15000.00");
+        String idempotenceKey = "deposito-mp-123";
+
+        // Simulamos que la base de datos ya tiene una transacción con esta llave
+        Transaction existingTransaction = new Transaction();
+        existingTransaction.setIdempotencyKey(idempotenceKey);
+
+        when(transactionRepository.findByIdempotencyKey(idempotenceKey))
+                .thenReturn(Optional.of(existingTransaction));
+
+        // Act
+        transactionService.createDeposit(accountId, amount, resultingBalance, idempotenceKey);
+
+        // Assert
+        verify(transactionRepository, times(1)).findByIdempotencyKey(idempotenceKey);
+
+        verify(transactionRepository, never()).save(any(Transaction.class));
+    }
 
 }
