@@ -1,5 +1,6 @@
 package services;
 
+import com.billetera_virtual.exceptions.domain.AccessDeniedException;
 import com.billetera_virtual.exceptions.domain.EntityNotFoundException;
 import com.billetera_virtual.exceptions.domain.InsufficientBalanceException;
 import com.billetera_virtual.exceptions.domain.InvalidAmountException;
@@ -229,7 +230,7 @@ public class TransactionServiceTest {
         verify(transactionRepository, never()).save(any(Transaction.class));
     }
 
-    // TESTS PARA EL METODO receiptGenerator
+    // TESTS PARA EL METODO generateReceipt
 
     // --- HAPPY PATH ---
     @Test
@@ -329,5 +330,105 @@ public class TransactionServiceTest {
         // El recibo no deberia generarse
         verifyNoInteractions(receiptGenerator);
     }
+
+    // TESTS PARA EL METODO getById
+
+    // --- HAPPY PATH 1 : El usuario es ADMIN ---
+    @Test
+    void getById_ShouldReturnTransaction_WhenRoleIsAdmin() {
+        // Arrange
+        Long txId = 1L;
+        Long adminAccountId = 99L; // No coincide con la transacción
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        txMock.setCounterpartyAccountId(20L);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+
+        // Act
+        Transaction result = transactionService.getById(txId, adminAccountId, "ADMIN");
+
+        // Assert
+        assertNotNull(result);
+        verify(transactionRepository, times(1)).getById(txId);
+    }
+
+    // --- HAPPY PATH 2 : Usuario de origen ---
+    @Test
+    void getById_ShouldReturnTransaction_WhenUserIsOrigin() {
+        // Arrange
+        Long txId = 1L;
+        Long userAccountId = 10L;
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(userAccountId); // Coincide con el usuario
+        txMock.setCounterpartyAccountId(20L);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+
+        // Act
+        Transaction result = transactionService.getById(txId, userAccountId, "USER");
+
+        // Assert
+        assertNotNull(result);
+        assertEquals(userAccountId, result.getOriginAccountId());
+    }
+
+    // --- HAPPY PATH 3 : Usuario de destino ---
+    @Test
+    void getById_ShouldReturnTransaction_WhenUserIsCounterparty() {
+        // Arrange
+        Long txId = 1L;
+        Long userAccountId = 20L;
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        txMock.setCounterpartyAccountId(userAccountId); // Coincide con el usuario
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+
+        // Act
+        Transaction result = transactionService.getById(txId, userAccountId, "USER");
+
+        // Assert
+        assertNotNull(result);
+        assertEquals(userAccountId, result.getCounterpartyAccountId());
+    }
+
+    // --- EDGE CASE 1 : La transacción no existe
+    @Test
+    void getById_ShouldThrowEntityNotFoundException_WhenTransactionDoesNotExist() {
+        // Arrange
+        Long txId = 99L;
+        when(transactionRepository.getById(txId)).thenReturn(Optional.empty());
+
+        // Act & Assert
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.getById(txId, 10L, "USER"),
+                "Debe fallar rápido si la base de datos no encuentra el ID"
+        );
+    }
+
+    // --- EDGE CASE 2 : Acceso denegado, la transacción no pertecene al usuario
+    @Test
+    void getById_ShouldThrowAccessDeniedException_WhenUserIsNotOwnerNorAdmin() {
+        // Arrange
+        Long txId = 1L;
+        Long hackerAccountId = 50L; // No tiene nada que ver con la tx
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        txMock.setCounterpartyAccountId(20L);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+
+        // Act & Assert
+        AccessDeniedException exception = assertThrows(
+                AccessDeniedException.class,
+                () -> transactionService.getById(txId, hackerAccountId, "USER"),
+                "Debe denegar el acceso a usuarios ajenos a la transacción"
+        );
+
+        assertEquals("La transaccion no pertenece al usuario.", exception.getMessage());
+    }
+
 
 }
