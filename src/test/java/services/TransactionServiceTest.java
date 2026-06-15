@@ -18,15 +18,20 @@ import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 import static org.hibernate.validator.internal.util.Contracts.assertNotNull;
 import static org.junit.Assert.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -548,5 +553,206 @@ public class TransactionServiceTest {
         verifyNoInteractions(accountExternal);
     }
 
+    // TESTS PARA EL METODO getHistory
+    // Variables Dummy para llenar los parámetros que no importan en este test
+    private final Long dummyAccountId = 1L;
+    private final Pageable dummyPageable = PageRequest.of(0, 10);
+    private final Page<Transaction> dummyPage = new PageImpl<>(Collections.emptyList());
+
+    // --- HAPPY PATH 1 : El nombre tiene espacios extras ---
+    @Test
+    void getHistory_ShouldTrimName_WhenNameHasExtraSpaces() {
+        // Arrange
+        String dirtyName = "   Juan Carlos   ";
+        String expectedCleanName = "Juan Carlos";
+
+        when(transactionRepository.findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), eq(expectedCleanName), eq(dummyPageable)
+        )).thenReturn(dummyPage);
+
+        // Act
+        Page<Transaction> result = transactionService.getHistory(
+                dummyAccountId, null, null, null, null, null, dirtyName, dummyPageable
+        );
+
+        // Assert
+        assertNotNull(result);
+
+        // Verificar que el repositorio recibio el String limpio
+        verify(transactionRepository, times(1)).findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), eq(expectedCleanName), eq(dummyPageable)
+        );
+    }
+
+    // --- HAPPY PATH 2 : El nombre es nulo ---
+    @Test
+    void getHistory_ShouldPassNull_WhenNameIsNull() {
+        // Arrange
+        String nullName = null;
+
+        when(transactionRepository.findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), isNull(), eq(dummyPageable)
+        )).thenReturn(dummyPage);
+
+        // Act
+        transactionService.getHistory(
+                dummyAccountId, null, null, null, null, null, nullName, dummyPageable
+        );
+
+        // Assert
+        verify(transactionRepository, times(1)).findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), isNull(), eq(dummyPageable)
+        );
+    }
+
+    // --- HAPPY PATH 3 : El nombre solo contiene espacios ---
+    @Test
+    void getHistory_ShouldPassNull_WhenNameIsBlank() {
+        // Arrange
+        String blankName = "      ";
+
+        when(transactionRepository.findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), isNull(), eq(dummyPageable)
+        )).thenReturn(dummyPage);
+
+        // Act
+        transactionService.getHistory(
+                dummyAccountId, null, null, null, null, null, blankName, dummyPageable
+        );
+
+        // Assert
+        verify(transactionRepository, times(1)).findAllWithFilters(
+                eq(dummyAccountId), any(), any(), any(), any(), any(), isNull(), eq(dummyPageable)
+        );
+    }
+
+    // --- HAPPY PATH 4 : Comparar lo que devuelve el metodo ---
+    @Test
+    void getHistory_ShouldReturnTransactionPage_WhenDataIsValid() {
+        // Arrange
+        Long accountId = 1L;
+        Transaction.TransactionType type = Transaction.TransactionType.TRANSFER;
+        Double minAmount = 10.00;
+        Double maxAmount = 500.00;
+        OffsetDateTime start = OffsetDateTime.now().minusDays(7);
+        OffsetDateTime end = OffsetDateTime.now();
+        String name = "Juan";
+        Pageable pageable = PageRequest.of(0, 10);
+
+        Transaction tx1 = new Transaction();
+        Transaction tx2 = new Transaction();
+        Page<Transaction> expectedPage = new PageImpl<>(List.of(tx1, tx2));
+
+        when(transactionRepository.findAllWithFilters(
+                accountId, type, minAmount, maxAmount, start, end, name, pageable
+        )).thenReturn(expectedPage);
+
+        // Act
+        Page<Transaction> result = transactionService.getHistory(
+                accountId, type, minAmount, maxAmount, start, end, name, pageable
+        );
+
+        // Assert
+        assertNotNull(result, "El resultado devuelto no debería ser nulo");
+        assertEquals(2, result.getContent().size());
+
+        // Validar que el servicio retorna literalmente la misma instancia
+        assertSame(
+                expectedPage,
+                result,
+                "El servicio debe retornar exactamente la misma instancia Page entregada por el repositorio"
+        );
+
+        // Verificamos que los parametros pasaron intactos al repo
+        verify(transactionRepository, times(1)).findAllWithFilters(
+                accountId, type, minAmount, maxAmount, start, end, name, pageable
+        );
+    }
+
+    // TESTS PARA EL METODO getAllTransactions
+
+    // --- HAPPY PATH 1 ---
+    @Test
+    void getAllTransactions_ShouldReturnTransactionPage_WhenInvoked() {
+        // Arrange
+        Pageable pageableMock = PageRequest.of(0, 20);
+
+        Transaction tx1 = new Transaction();
+        Transaction tx2 = new Transaction();
+        // Instancia original en memoria que Mockito devolverá
+        Page<Transaction> expectedPage = new PageImpl<>(List.of(tx1, tx2));
+
+        when(transactionRepository.findAll(pageableMock)).thenReturn(expectedPage);
+
+        // Act
+        Page<Transaction> result = transactionService.getAllTransactions(pageableMock);
+
+        // Assert
+        assertNotNull(result, "El resultado devuelto no debería ser null");
+
+        // Validamos que el servicio no alteró el objeto devuelto
+        assertSame(
+                expectedPage,
+                result,
+                "El servicio debe retornar exactamente la misma instancia Page entregada por el repositorio"
+        );
+
+        verify(transactionRepository, times(1)).findAll(pageableMock);
+    }
+
+    // TESTS PARA EL METODO getAllByUserId
+
+    // --- HAPPY PATH  ---
+    @Test
+    void getAllByUserId_ShouldReturnTransactionPage_WhenUserExists() {
+        // Arrange
+        Long userId = 10L;
+        Long expectedAccountId = 55L;
+        Pageable pageableMock = PageRequest.of(0, 10);
+
+        Page<Transaction> expectedPage = new PageImpl<>(Collections.emptyList());
+
+        when(accountExternal.getAccountIdByUserId(userId)).thenReturn(expectedAccountId);
+        when(transactionRepository.getAllByAccountId(expectedAccountId, pageableMock)).thenReturn(expectedPage);
+
+        // Act
+        Page<Transaction> result = transactionService.getAllByUserId(userId, pageableMock);
+
+        // Assert
+        assertNotNull(result, "El resultado no debería ser null");
+
+        assertSame(
+                expectedPage,
+                result,
+                "El servicio debe retornar exactamente la misma instancia Page entregada por el repositorio"
+        );
+
+        verify(accountExternal, times(1)).getAccountIdByUserId(userId);
+        verify(transactionRepository, times(1)).getAllByAccountId(expectedAccountId, pageableMock);
+    }
+
+    // --- EDGE CASE 1 : El usuario no existe ---
+    @Test
+    void getAllByUserId_ShouldThrowException_WhenUserNotFound() {
+        // Arrange
+        Long userId = 99L;
+        Pageable pageableMock = PageRequest.of(0, 10);
+
+        // Simulamos que el puerto falla al buscar al usuario
+        when(accountExternal.getAccountIdByUserId(userId)).thenThrow(new EntityNotFoundException("Usuario no encontrado"));
+
+        // Act & Assert
+        EntityNotFoundException thrownException = assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.getAllByUserId(userId, pageableMock),
+                "Debe arrojar excepción si el puerto externo no encuentra la cuenta"
+        );
+
+        assertEquals("Usuario no encontrado", thrownException.getMessage());
+
+        // Validar que nunca se llamo al metodo getAllByAccountId
+        verify(accountExternal, times(1)).getAccountIdByUserId(userId);
+        verify(transactionRepository, never()).getAllByAccountId(anyLong(), any(Pageable.class));
+    }
 
 }
