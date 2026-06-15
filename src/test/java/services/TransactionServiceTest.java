@@ -1,11 +1,14 @@
 package services;
 
+import com.billetera_virtual.exceptions.domain.EntityNotFoundException;
 import com.billetera_virtual.exceptions.domain.InsufficientBalanceException;
 import com.billetera_virtual.exceptions.domain.InvalidAmountException;
 import com.billetera_virtual.transaction.application.TransactionService;
 import com.billetera_virtual.transaction.domain.Transaction;
+import com.billetera_virtual.transaction.domain.dto.TransactionAccountInfo;
 import com.billetera_virtual.transaction.domain.port.TransactionRepositoryPort;
 import com.billetera_virtual.transaction.domain.port.external.AccountExternalPort;
+import com.billetera_virtual.transaction.domain.port.external.ReceiptGeneratorPort;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -19,6 +22,7 @@ import java.util.Optional;
 
 import static org.hibernate.validator.internal.util.Contracts.assertNotNull;
 import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
@@ -30,6 +34,9 @@ public class TransactionServiceTest {
 
     @Mock
     private AccountExternalPort accountExternal;
+
+    @Mock
+    private ReceiptGeneratorPort receiptGenerator;
 
     @InjectMocks
     private TransactionService transactionService;
@@ -220,6 +227,107 @@ public class TransactionServiceTest {
         verify(transactionRepository, times(1)).findByIdempotencyKey(idempotenceKey);
 
         verify(transactionRepository, never()).save(any(Transaction.class));
+    }
+
+    // TESTS PARA EL METODO receiptGenerator
+
+    // --- HAPPY PATH ---
+    @Test
+    void generateReceipt_ShouldReturnPdfBytes_WhenAllDataIsValid() {
+        // Arrange
+        Long txId = 1L;
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        txMock.setCounterpartyAccountId(20L);
+
+        TransactionAccountInfo originInfo = mock(TransactionAccountInfo.class);
+        TransactionAccountInfo destInfo = mock(TransactionAccountInfo.class);
+        byte[] expectedPdfBytes = new byte[]{1, 2, 3};
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(txMock.getOriginAccountId())).thenReturn(originInfo);
+        when(accountExternal.getAccountReceipt(txMock.getCounterpartyAccountId())).thenReturn(destInfo);
+        when(receiptGenerator.generateReceipt(txMock, originInfo, destInfo)).thenReturn(expectedPdfBytes);
+
+        // Act
+        byte[] actualBytes = transactionService.generateReceipt(txId);
+
+        // Assert
+        assertArrayEquals(expectedPdfBytes, actualBytes, "Los bytes del recibo deben coincidir");
+    }
+
+    // --- EDGE CASE 1: No encuentra la Transacción ---
+    @Test
+    void generateReceipt_ShouldThrowException_WhenTransactionNotFound() {
+        // Arrange
+        Long txId = 99L;
+        when(transactionRepository.getById(txId)).thenReturn(Optional.empty());
+
+        // Act & Assert
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.generateReceipt(txId),
+                "Debe fallar si la transacción no existe"
+        );
+        assertEquals("Transaccion no encontrada", exception.getMessage());
+
+        // Verificaciones vitales de aislamiento
+        verifyNoInteractions(accountExternal);
+        verifyNoInteractions(receiptGenerator);
+    }
+
+    // --- EDGE CASE 2: Falla la Cuenta de Origen ---
+    @Test
+    void generateReceipt_ShouldThrowException_WhenOriginAccountNotFound() {
+        // Arrange
+        Long txId = 1L;
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        // ... (resto del setup)
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(txMock.getOriginAccountId()))
+                .thenThrow(new EntityNotFoundException("Cuenta origen no encontrada"));
+
+        // Act & Assert
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.generateReceipt(txId),
+                "Debe fallar si la cuenta de origen no existe"
+        );
+
+        // Verificamos que NO intentó buscar la de destino ni generar el recibo
+        verify(accountExternal, times(1)).getAccountReceipt(txMock.getOriginAccountId());
+        verifyNoMoreInteractions(accountExternal);
+        verifyNoInteractions(receiptGenerator);
+    }
+
+    // --- EDGE CASE 3: Falla la Cuenta de Destino ---
+    @Test
+    void generateReceipt_ShouldThrowException_WhenDestAccountNotFound() {
+        // Arrange
+        Long txId = 1L;
+        Transaction txMock = new Transaction();
+        txMock.setOriginAccountId(10L);
+        txMock.setCounterpartyAccountId(20L);
+        TransactionAccountInfo originInfo = mock(TransactionAccountInfo.class);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        // La de origen SI existe
+        when(accountExternal.getAccountReceipt(txMock.getOriginAccountId())).thenReturn(originInfo);
+        // La de destino falla
+        when(accountExternal.getAccountReceipt(txMock.getCounterpartyAccountId()))
+                .thenThrow(new EntityNotFoundException("Cuenta destino no encontrada"));
+
+        // Act & Assert
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.generateReceipt(txId),
+                "Debe fallar si la cuenta de destino no existe"
+        );
+
+        // El recibo no deberia generarse
+        verifyNoInteractions(receiptGenerator);
     }
 
 }
