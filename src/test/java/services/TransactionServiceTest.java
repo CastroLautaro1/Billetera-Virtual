@@ -7,6 +7,7 @@ import com.billetera_virtual.exceptions.domain.InvalidAmountException;
 import com.billetera_virtual.transaction.application.TransactionService;
 import com.billetera_virtual.transaction.domain.Transaction;
 import com.billetera_virtual.transaction.domain.dto.TransactionAccountInfo;
+import com.billetera_virtual.transaction.domain.dto.TransactionReceiptInfo;
 import com.billetera_virtual.transaction.domain.port.TransactionRepositoryPort;
 import com.billetera_virtual.transaction.domain.port.external.AccountExternalPort;
 import com.billetera_virtual.transaction.domain.port.external.ReceiptGeneratorPort;
@@ -19,6 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 
 import static org.hibernate.validator.internal.util.Contracts.assertNotNull;
@@ -428,6 +430,122 @@ public class TransactionServiceTest {
         );
 
         assertEquals("La transaccion no pertenece al usuario.", exception.getMessage());
+    }
+
+    // TESTS PARA EL METODO getTransactionReceipt
+
+    // --- HAPPY PATH 1 : La transacción es una transferencia
+    @Test
+    void getTransactionReceipt_ShouldReturnData_WhenTypeIsTransfer() {
+        // Arrange
+        Long txId = 1L;
+        Long userId = 10L;
+
+        Transaction txMock = new Transaction();
+        txMock.setId(txId);
+        txMock.setTransactionType(Transaction.TransactionType.TRANSFER);
+        txMock.setOriginAccountId(userId); // Para engañar la validación interna de getById
+        txMock.setCounterpartyAccountId(20L);
+        txMock.setAmount(new BigDecimal("100.00"));
+        txMock.setResultingBalance(new BigDecimal("500.00"));
+        txMock.setDetails("Transferencia normal");
+        txMock.setTimestamp(OffsetDateTime.now());
+
+        TransactionAccountInfo originInfo = new TransactionAccountInfo("Juan Origen", "111", "alias1");
+        TransactionAccountInfo destInfo = new TransactionAccountInfo("Maria Destino", "222", "alias2");
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(txMock.getOriginAccountId())).thenReturn(originInfo);
+        when(accountExternal.getAccountReceipt(txMock.getCounterpartyAccountId())).thenReturn(destInfo);
+
+        // Act
+        TransactionReceiptInfo result = transactionService.getTransactionReceipt(txId, userId, "USER");
+
+        // Assert
+        assertNotNull(result);
+        assertEquals("Juan Origen", result.originFullname());
+        assertEquals("Maria Destino", result.destinationFullname());
+
+        verify(accountExternal, times(2)).getAccountReceipt(anyLong());
+    }
+
+    // --- HAPPY PATH 2 : La transacción es un deposito
+    @Test
+    void getTransactionReceipt_ShouldReturnDataWithMercadoPago_WhenTypeIsDeposit() {
+        // Arrange
+        Long txId = 1L;
+        Long adminId = 99L; // ADMIN para bypasear la validación de getById facilmente
+
+        Transaction txMock = new Transaction();
+        txMock.setTransactionType(Transaction.TransactionType.DEPOSIT); // Tipo Deposito
+        txMock.setCounterpartyAccountId(20L);
+
+        TransactionAccountInfo destInfo = new TransactionAccountInfo("Maria Destino", "222", "alias2");
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(txMock.getCounterpartyAccountId())).thenReturn(destInfo);
+
+        // Act
+        TransactionReceiptInfo result = transactionService.getTransactionReceipt(txId, adminId, "ADMIN");
+
+        // Assert
+        assertNotNull(result);
+        assertEquals("Mercado Pago", result.originFullname());
+        assertEquals("-", result.originCvu());
+
+        // El puerto externo se debe haber llamado una sola vez, para la cuenta de destinto
+        verify(accountExternal, times(1)).getAccountReceipt(anyLong());
+    }
+
+    // --- EDGE CASE 1 : No se encuentra la cuenta de origen
+    @Test
+    void getTransactionReceipt_ShouldThrowException_WhenOriginAccountNotFound() {
+        Long txId = 1L;
+        Long userId = 10L;
+        Transaction txMock = new Transaction();
+        txMock.setTransactionType(Transaction.TransactionType.TRANSFER);
+        txMock.setOriginAccountId(userId);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(userId))
+                .thenThrow(new EntityNotFoundException("Origen no existe"));
+
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.getTransactionReceipt(txId, userId, "USER"),
+                "Debe fallar si la cuenta de origen no existe");
+    }
+
+    // --- EDGE CASE 2 : No se encuentra la cuenta de destino
+    @Test
+    void getTransactionReceipt_ShouldThrowException_WhenDestAccountNotFound() {
+        Long txId = 1L;
+        Transaction txMock = new Transaction();
+        txMock.setTransactionType(Transaction.TransactionType.DEPOSIT); // Prueba con deposito para variar
+        txMock.setCounterpartyAccountId(20L);
+
+        when(transactionRepository.getById(txId)).thenReturn(Optional.of(txMock));
+        when(accountExternal.getAccountReceipt(txMock.getCounterpartyAccountId()))
+                .thenThrow(new EntityNotFoundException("Destino no existe"));
+
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> transactionService.getTransactionReceipt(txId, 99L, "ADMIN"),
+                "Debe fallar si la cuenta de destino no existe");
+    }
+
+    // --- EDGE CASE 3 : Falla temprana en caso de que getById arroje una excepción
+    @Test
+    void getTransactionReceipt_ShouldBubbleUpException_WhenGetByIdFails() {
+        Long txId = 99L;
+        when(transactionRepository.getById(txId)).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class,
+                () -> transactionService.getTransactionReceipt(txId, 10L, "USER"),
+                "Debe fallar si la transacción no existe");
+
+        // Como fallo no deberia seguir ejecutando codigo
+        verifyNoInteractions(accountExternal);
     }
 
 
