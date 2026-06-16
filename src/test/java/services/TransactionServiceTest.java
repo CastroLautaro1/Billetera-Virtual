@@ -755,4 +755,37 @@ public class TransactionServiceTest {
         verify(transactionRepository, never()).getAllByAccountId(anyLong(), any(Pageable.class));
     }
 
+    // TESTS PARA EL METODO existsByIdempotenceKey
+
+    // --- HAPPY PATH 1 : Retorna true
+    @Test
+    void existsByIdempotenceKey_ShouldReturnTrue_WhenKeyExists() {
+        // Arrange
+        String idempotenceKey = "existing-key-123";
+        when(transactionRepository.existsByIdempotenceKey(idempotenceKey)).thenReturn(true);
+
+        // Act
+        boolean result = transactionService.existsByIdempotenceKey(idempotenceKey);
+
+        // Assert
+        assertTrue(result, "El servicio debe retornar true si la llave existe en la BD");
+        verify(transactionRepository, times(1)).existsByIdempotenceKey(idempotenceKey);
+    }
+
+    // --- HAPPY PATH 1 : Retorna false
+    @Test
+    void existsByIdempotenceKey_ShouldReturnFalse_WhenKeyDoesNotExist() {
+        // Arrange
+        String idempotenceKey = "new-key-456";
+        when(transactionRepository.existsByIdempotenceKey(idempotenceKey)).thenReturn(false);
+
+        // Act
+        boolean result = transactionService.existsByIdempotenceKey(idempotenceKey);
+
+        // Assert
+        assertFalse(result, "El servicio debe retornar false si la llave no existe en la BD");
+        verify(transactionRepository, times(1)).existsByIdempotenceKey(idempotenceKey);
+    }
+
+
 }
